@@ -61,7 +61,7 @@ def main() -> int:
     encoded = json.dumps(result, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
     if len(encoded) > MAX_RESULT_BYTES:
         raise SystemExit("Generated result exceeds protocol result limit")
-    Path(args.result_file).write_bytes(encoded + b"\\n")
+    Path(args.result_file).write_bytes(encoded + b"\n")
     return exit_code
 
 
