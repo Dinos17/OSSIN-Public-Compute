@@ -1,9 +1,13 @@
 name: Private worker queue claim
-run-name: Private claim for ${{ inputs.worker_id }}
+run-name: Private claim for ${{ inputs.worker_id }} / ${{ inputs.work_id }}
 
 on:
   workflow_dispatch:
     inputs:
+      work_id:
+        description: "Exact private work UUID to claim"
+        required: true
+        type: string
       worker_id:
         description: "Registered private worker ID"
         required: true
@@ -51,14 +55,16 @@ jobs:
         with:
           python-version: "3.12"
 
-      - name: Validate registration and claim one eligible task
+      - name: Validate registration and claim the requested private task
         env:
+          OSSIN_EXPECTED_WORK_ID: ${{ inputs.work_id }}
           OSSIN_WORKER_ID: ${{ inputs.worker_id }}
           OSSIN_WORKER_KIND: ${{ inputs.worker_kind }}
           OSSIN_CAPABILITIES: ${{ inputs.capabilities }}
           OSSIN_CPU_CORES: ${{ inputs.cpu_cores }}
           OSSIN_MEMORY_MB: ${{ inputs.memory_mb }}
         run: |
+          set -euo pipefail
           python - <<'PY'
           import json
           import os
