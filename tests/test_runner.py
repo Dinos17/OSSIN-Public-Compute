@@ -6,109 +6,65 @@ import unittest
 from pathlib import Path
 from uuid import uuid4
 
-from worker.contracts import CONTRACT_VERSION
-
+from protocol import PROTOCOL_VERSION
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 RUNNER = REPO_ROOT / "worker" / "runner.py"
 
 
 class PublicRunnerTests(unittest.TestCase):
-    def run_worker(self, task):
-        with tempfile.TemporaryDirectory() as directory:
-            task_path = Path(directory) / "task.json"
-            result_path = Path(directory) / "result.json"
-            task_path.write_text(json.dumps(task), encoding="utf-8")
-            completed = subprocess.run(
-                [
-                    sys.executable,
-                    str(RUNNER),
-                    "--task-file",
-                    str(task_path),
-                    "--result-file",
-                    str(result_path),
-                    "--expected-task-id",
-                    task["task_id"],
-                ],
-                cwd=REPO_ROOT,
-                capture_output=True,
-                text=True,
-                check=False,
-            )
-            self.assertTrue(result_path.exists(), completed.stderr)
-            result = json.loads(result_path.read_text(encoding="utf-8"))
-            return completed, result
-
     def valid_task(self):
         return {
-            "task_id": str(uuid4()),
-            "contract_version": CONTRACT_VERSION,
-            "agent_id": "runner-test",
+            "protocol_version": PROTOCOL_VERSION,
+            "work_id": str(uuid4()),
+            "attempt_id": str(uuid4()),
+            "idempotency_key": "runner-test-" + str(uuid4()),
             "task_type": "system.echo",
-            "execution_target": "public_compute",
+            "data_classification": "public",
             "required_capabilities": ["basic_processing"],
-            "payload": {"message": "public runner smoke test"},
-            "created_at": "2026-11-28T12:00:00+00:00",
+            "resource_request": {"cpu_cores": 1, "memory_mb": 256, "max_output_bytes": 4096},
             "timeout_seconds": 30,
+            "created_at": "2026-11-28T12:00:00+00:00",
+            "lease_expires_at": "2026-11-28T12:05:00+00:00",
+            "payload": {"message": "public runner smoke test"},
         }
 
-    def test_runner_executes_allowlisted_echo_and_writes_result(self):
-        task = self.valid_task()
-        completed, result = self.run_worker(task)
-
-        self.assertEqual(completed.returncode, 0)
-        self.assertEqual(result["task_id"], task["task_id"])
-        self.assertEqual(result["contract_version"], CONTRACT_VERSION)
-        self.assertEqual(result["status"], "succeeded")
-        self.assertEqual(result["execution_environment"], "public_compute")
-        self.assertEqual(
-            result["output"],
-            {
-                "task_type": "system.echo",
-                "message": "public runner smoke test",
-            },
-        )
-
-    def test_runner_writes_correlated_failure_for_rejected_task(self):
-        task = self.valid_task()
-        task["execution_target"] = "private"
-        completed, result = self.run_worker(task)
-
-        self.assertEqual(completed.returncode, 1)
-        self.assertEqual(result["task_id"], task["task_id"])
-        self.assertEqual(result["status"], "failed")
-        self.assertIn("execution_target", result["error_summary"])
-
-    def test_runner_rejects_task_id_mismatch(self):
-        task = self.valid_task()
-        expected_id = str(uuid4())
-
+    def run_worker(self, task, expected_work_id=None):
         with tempfile.TemporaryDirectory() as directory:
             task_path = Path(directory) / "task.json"
             result_path = Path(directory) / "result.json"
             task_path.write_text(json.dumps(task), encoding="utf-8")
+            expected = expected_work_id or task["work_id"]
             completed = subprocess.run(
-                [
-                    sys.executable,
-                    str(RUNNER),
-                    "--task-file",
-                    str(task_path),
-                    "--result-file",
-                    str(result_path),
-                    "--expected-task-id",
-                    expected_id,
-                ],
-                cwd=REPO_ROOT,
-                capture_output=True,
-                text=True,
-                check=False,
+                [sys.executable, str(RUNNER), "--task-file", str(task_path),
+                 "--result-file", str(result_path), "--expected-work-id", expected],
+                cwd=REPO_ROOT, capture_output=True, text=True, check=False,
             )
-            result = json.loads(result_path.read_text(encoding="utf-8"))
+            result = json.loads(result_path.read_text(encoding="utf-8")) if result_path.exists() else None
+            return completed, result
 
-        self.assertEqual(completed.returncode, 1)
-        self.assertEqual(result["task_id"], expected_id)
-        self.assertEqual(result["status"], "failed")
-        self.assertIn("correlation", result["error_summary"].lower())
+    def test_runner_executes_allowlisted_echo_and_writes_v2_result(self):
+        task = self.valid_task()
+        completed, result = self.run_worker(task)
+        self.assertEqual(completed.returncode, 0, completed.stderr)
+        self.assertEqual(result["protocol_version"], PROTOCOL_VERSION)
+        self.assertEqual(result["work_id"], task["work_id"])
+        self.assertEqual(result["attempt_id"], task["attempt_id"])
+        self.assertEqual(result["status"], "succeeded")
+        self.assertEqual(result["output"]["message"], "public runner smoke test")
+
+    def test_runner_rejects_private_task_before_execution(self):
+        task = self.valid_task()
+        task["data_classification"] = "private"
+        completed, result = self.run_worker(task)
+        self.assertNotEqual(completed.returncode, 0)
+        self.assertIsNone(result)
+
+    def test_runner_rejects_work_id_mismatch(self):
+        task = self.valid_task()
+        completed, result = self.run_worker(task, str(uuid4()))
+        self.assertNotEqual(completed.returncode, 0)
+        self.assertIsNone(result)
 
 
 if __name__ == "__main__":
