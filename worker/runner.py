@@ -45,7 +45,7 @@ def main() -> int:
     task = validate_public_task(json.loads(raw), args.expected_work_id)
 
     started_at = datetime.now(timezone.utc)
-    worker_id = f"ossin-public-{os.environ.get('GITHUB_RUN_ID', uuid4().hex)}"
+    worker_id = os.environ.get("OSSIN_ASSIGNED_WORKER_ID", "ossin-public-actions")
     try:
         output, provenance = execute(task)
         result = make_result(task=task, status="succeeded", worker_id=worker_id,
