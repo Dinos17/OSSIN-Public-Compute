@@ -9,9 +9,9 @@ on:
 permissions:
   contents: read
 
-concurrency:
-  group: public-worker-tests-${{ github.ref }}
-  cancel-in-progress: true
+# Do not use a concurrency group here. GitHub retains only one pending run
+# per concurrency group and replaces older pending runs with newer commits.
+# Every commit must receive its own test result.
 
 jobs:
   test:
