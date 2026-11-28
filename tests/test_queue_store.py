@@ -83,6 +83,12 @@ class QueueStoreTests(unittest.TestCase):
         self.assertTrue(added)
         self.assertEqual(state["items"][0]["task"]["payload"], {})
 
+    def test_public_queue_rejects_task_types_not_enabled_on_public_worker(self):
+        value = task()
+        value["task_type"] = "arbitrary.execute"
+        with self.assertRaises(ProtocolError):
+            enqueue(empty_state(), value, now=NOW)
+
     def test_idempotency_collision_is_rejected(self):
         value = task()
         state, _ = enqueue(empty_state(), value, now=NOW)
