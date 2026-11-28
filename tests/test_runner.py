@@ -6,7 +6,7 @@ import unittest
 from pathlib import Path
 from uuid import uuid4
 
-from protocol import PROTOCOL_VERSION
+from worker.protocol import PROTOCOL_VERSION
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 RUNNER = REPO_ROOT / "worker" / "runner.py"
