@@ -15,7 +15,7 @@ from pathlib import Path
 from typing import Any
 
 from worker.protocol import ProtocolError
-from worker.queue_store import empty_state, enqueue, load_state, save_state, validate_state
+from worker.queue_store import complete, empty_state, enqueue, load_state, save_state, validate_state
 
 
 class GitQueueStore:
@@ -97,20 +97,52 @@ def enqueue_on_github(repository: str | Path, task: dict[str, Any]) -> tuple[dic
     return updated, True, commit
 
 
+def complete_on_github(
+    repository: str | Path, result: dict[str, Any]
+) -> tuple[dict[str, Any], str]:
+    """Validate and persist one worker result against its active queue lease."""
+    store = GitQueueStore(repository)
+    state = store.load()
+    updated = complete(state, result)
+    if updated == state:
+        return state, ""
+    commit = store.save(updated, message="chore(queue): ingest public worker result")
+    return updated, commit
+
+
 def main() -> None:
     import argparse
 
     parser = argparse.ArgumentParser(description="Persist an OSSIN queue operation.")
-    parser.add_argument("operation", choices=("enqueue",))
-    parser.add_argument("--task-json", required=True)
+    parser.add_argument("operation", choices=("enqueue", "complete"))
+    parser.add_argument("--task-json")
+    parser.add_argument("--result-file")
     parser.add_argument("--repository", default=os.environ.get("GITHUB_WORKSPACE", "."))
     args = parser.parse_args()
+    if args.operation == "enqueue":
+        if not args.task_json:
+            raise SystemExit("--task-json is required for enqueue")
+        try:
+            task = json.loads(args.task_json)
+        except json.JSONDecodeError:
+            raise SystemExit("task-json must be valid JSON")
+        _, added, commit = enqueue_on_github(args.repository, task)
+        print(json.dumps({"enqueued": added, "commit": commit}, sort_keys=True))
+        return
+    if not args.result_file:
+        raise SystemExit("--result-file is required for complete")
     try:
-        task = json.loads(args.task_json)
-    except json.JSONDecodeError:
-        raise SystemExit("task-json must be valid JSON")
-    _, added, commit = enqueue_on_github(args.repository, task)
-    print(json.dumps({"enqueued": added, "commit": commit}, sort_keys=True))
+        result = json.loads(Path(args.result_file).read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError) as exc:
+        raise SystemExit(f"result-file must contain valid JSON: {exc}") from None
+    state, commit = complete_on_github(args.repository, result)
+    item = next(item for item in state["items"] if item["task"]["work_id"] == result["work_id"])
+    print(json.dumps({
+        "completed": item["status"] in {"succeeded", "failed", "cancelled"},
+        "status": item["status"],
+        "work_id": result["work_id"],
+        "commit": commit,
+    }, sort_keys=True))
 
 
 if __name__ == "__main__":
