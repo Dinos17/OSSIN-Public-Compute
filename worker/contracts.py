@@ -4,13 +4,12 @@ from __future__ import annotations
 from datetime import datetime, timezone
 from typing import Any
 
-from protocol import ProtocolError, validate_task_envelope
+try:
+    from .protocol import ProtocolError, validate_task_envelope
+except ImportError:
+    from protocol import ProtocolError, validate_task_envelope
 
-ALLOWED_TASK_TYPES = frozenset({
-    "system.echo",
-    "public_web.search",
-    "public_web.fetch",
-})
+ALLOWED_TASK_TYPES = frozenset({"system.echo", "public_web.search", "public_web.fetch"})
 
 
 def validate_public_task(data: Any, expected_work_id: str | None = None) -> dict[str, Any]:
@@ -19,7 +18,6 @@ def validate_public_task(data: Any, expected_work_id: str | None = None) -> dict
         raise ProtocolError("Task work_id does not match workflow correlation ID")
     if task["task_type"] not in ALLOWED_TASK_TYPES:
         raise ProtocolError("Task type is not enabled on the public worker")
-
     expected_capability = "basic_processing" if task["task_type"] == "system.echo" else "http_fetch"
     if task["required_capabilities"] != [expected_capability]:
         raise ProtocolError("Task capabilities do not match the allowlisted task type")
@@ -50,12 +48,10 @@ def validate_public_task(data: Any, expected_work_id: str | None = None) -> dict
     return task
 
 
-def make_result(
-    *, task: dict[str, Any], status: str, worker_id: str,
-    started_at: datetime, output: dict[str, Any] | None = None,
-    provenance: list[dict[str, Any]] | None = None,
-    error_summary: str | None = None,
-) -> dict[str, Any]:
+def make_result(*, task: dict[str, Any], status: str, worker_id: str,
+                started_at: datetime, output: dict[str, Any] | None = None,
+                provenance: list[dict[str, Any]] | None = None,
+                error_summary: str | None = None) -> dict[str, Any]:
     return {
         "protocol_version": task["protocol_version"],
         "work_id": task["work_id"],
