@@ -1,24 +1,23 @@
 name: OSSIN public compute worker
-run-name: Public task ${{ inputs.task_id }}
+run-name: Public work ${{ inputs.work_id }}
 
 on:
   workflow_dispatch:
     inputs:
-      task_id:
-        description: "Task UUID used for correlation"
+      work_id:
+        description: "Protocol v2 work UUID used for correlation"
         required: true
         type: string
       task_json:
-        description: "Public-safe TaskRequest JSON. Inputs and artifacts are public."
+        description: "Public-safe protocol v2 task envelope; all inputs and artifacts are public"
         required: true
         type: string
 
-# This workflow deliberately receives no secrets and requests no write permissions.
 permissions:
   contents: read
 
 concurrency:
-  group: ossin-public-task-${{ inputs.task_id }}
+  group: ossin-public-task-${{ inputs.work_id }}
   cancel-in-progress: false
 
 jobs:
@@ -31,29 +30,25 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Stage task input
+      - name: Stage and validate v2 task input
         shell: bash
         env:
           OSSIN_TASK_JSON: ${{ inputs.task_json }}
-          OSSIN_EXPECTED_TASK_ID: ${{ inputs.task_id }}
+          OSSIN_EXPECTED_WORK_ID: ${{ inputs.work_id }}
         run: |
           set -euo pipefail
           python - <<'PY'
           import json
           import os
           from pathlib import Path
-          from uuid import UUID
+          from worker.contracts import validate_public_task
 
-          expected = os.environ["OSSIN_EXPECTED_TASK_ID"]
-          UUID(expected)
+          expected = os.environ["OSSIN_EXPECTED_WORK_ID"]
           raw = os.environ["OSSIN_TASK_JSON"]
-          if len(raw.encode("utf-8")) > 16384:
-              raise SystemExit("Task input exceeds 16 KiB")
-          task = json.loads(raw)
-          if not isinstance(task, dict) or task.get("task_id") != expected:
-              raise SystemExit("Task ID does not match workflow correlation ID")
+          task = validate_public_task(json.loads(raw), expected)
           Path("task-input.json").write_text(
-              json.dumps(task, ensure_ascii=False), encoding="utf-8"
+              json.dumps(task, ensure_ascii=False, separators=(",", ":")),
+              encoding="utf-8"
           )
           PY
 
@@ -61,14 +56,11 @@ jobs:
         id: execute
         continue-on-error: true
         env:
-          OSSIN_EXPECTED_TASK_ID: ${{ inputs.task_id }}
+          OSSIN_EXPECTED_WORK_ID: ${{ inputs.work_id }}
         run: |
-          python worker/runner.py \
-            --task-file task-input.json \
-            --result-file task-result.json \
-            --expected-task-id "$OSSIN_EXPECTED_TASK_ID"
+          python worker/runner.py --task-file task-input.json --result-file task-result.json --expected-work-id "$OSSIN_EXPECTED_WORK_ID"
 
-      - name: Upload result artifact
+      - name: Upload protocol v2 result artifact
         if: always()
         uses: actions/upload-artifact@v4
         with:
