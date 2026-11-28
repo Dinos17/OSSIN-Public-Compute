@@ -56,7 +56,8 @@ def dispatch_next_public(repository: str, *, now: datetime | None = None) -> dic
     if current.tzinfo is None or current.utcoffset() is None:
         raise ValueError("dispatch clock must include a timezone")
 
-    store = GitQueueStore(repository)
+    workspace = os.environ.get("GITHUB_WORKSPACE", ".")
+    store = GitQueueStore(workspace)
     state = store.load()
     snapshot = _worker_snapshot(state, current)
     updated, assignment = claim_next(
