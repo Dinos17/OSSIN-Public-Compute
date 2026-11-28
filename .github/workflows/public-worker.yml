@@ -1,0 +1,82 @@
+name: OSSIN public compute worker
+run-name: Public task ${{ inputs.task_id }}
+
+on:
+  workflow_dispatch:
+    inputs:
+      task_id:
+        description: "Task UUID used for correlation"
+        required: true
+        type: string
+      task_json:
+        description: "Public-safe TaskRequest JSON. Inputs and artifacts are public."
+        required: true
+        type: string
+
+# This workflow deliberately receives no secrets and requests no write permissions.
+permissions:
+  contents: read
+
+concurrency:
+  group: ossin-public-task-${{ inputs.task_id }}
+  cancel-in-progress: false
+
+jobs:
+  execute:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Check out public worker
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Stage task input
+        shell: bash
+        env:
+          OSSIN_TASK_JSON: ${{ inputs.task_json }}
+          OSSIN_EXPECTED_TASK_ID: ${{ inputs.task_id }}
+        run: |
+          set -euo pipefail
+          python - <<'PY'
+          import json
+          import os
+          from pathlib import Path
+          from uuid import UUID
+
+          expected = os.environ["OSSIN_EXPECTED_TASK_ID"]
+          UUID(expected)
+          raw = os.environ["OSSIN_TASK_JSON"]
+          if len(raw.encode("utf-8")) > 16384:
+              raise SystemExit("Task input exceeds 16 KiB")
+          task = json.loads(raw)
+          if not isinstance(task, dict) or task.get("task_id") != expected:
+              raise SystemExit("Task ID does not match workflow correlation ID")
+          Path("task-input.json").write_text(
+              json.dumps(task, ensure_ascii=False), encoding="utf-8"
+          )
+          PY
+
+      - name: Execute allowlisted public task
+        id: execute
+        continue-on-error: true
+        env:
+          OSSIN_EXPECTED_TASK_ID: ${{ inputs.task_id }}
+        run: |
+          python worker/runner.py \
+            --task-file task-input.json \
+            --result-file task-result.json \
+            --expected-task-id "$OSSIN_EXPECTED_TASK_ID"
+
+      - name: Upload result artifact
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ossin-public-result-${{ github.run_id }}
+          path: task-result.json
+          if-no-files-found: error
+          retention-days: 1
+
+      - name: Mark failed task execution
+        if: steps.execute.outcome == 'failure'
+        run: exit 1
