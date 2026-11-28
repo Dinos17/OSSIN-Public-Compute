@@ -132,6 +132,21 @@ class QueueStoreTests(unittest.TestCase):
         self.assertEqual(state["items"][0]["status"], "succeeded")
         self.assertIsNone(state["items"][0]["lease"])
 
+    def test_identical_terminal_result_is_idempotent(self):
+        state, _ = enqueue(empty_state(), task(), now=NOW)
+        state, assignment = claim_next(state, [worker()], now=NOW)
+        completed = complete(state, result(assignment), now=NOW)
+        self.assertEqual(complete(completed, result(assignment), now=NOW), completed)
+
+    def test_different_result_cannot_overwrite_terminal_task(self):
+        state, _ = enqueue(empty_state(), task(), now=NOW)
+        state, assignment = claim_next(state, [worker()], now=NOW)
+        completed = complete(state, result(assignment), now=NOW)
+        changed = result(assignment)
+        changed["output"] = {"ok": False}
+        with self.assertRaises(ProtocolError):
+            complete(completed, changed, now=NOW)
+
     def test_save_and_load_round_trip(self):
         state, _ = enqueue(empty_state(), task(), now=NOW)
         with tempfile.TemporaryDirectory() as directory:
