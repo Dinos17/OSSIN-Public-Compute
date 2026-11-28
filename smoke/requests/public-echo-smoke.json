@@ -1,8 +1,8 @@
 {
   "protocol_version": "2.0",
-  "work_id": "e4b9c1d2-8f63-4a70-9d25-1b6c3e8f5a42",
+  "work_id": "f5c2a8e1-6d43-4b90-a7e2-3c8f1d5b9a64",
   "attempt_id": "00000000-0000-4000-8000-000000000001",
-  "idempotency_key": "ossin-public-result-ingestion-smoke-2026-11-28",
+  "idempotency_key": "ossin-public-result-ingestion-final-smoke-2026-11-28",
   "task_type": "system.echo",
   "data_classification": "public",
   "required_capabilities": ["basic_processing"],
@@ -12,9 +12,9 @@
     "max_output_bytes": 4096
   },
   "timeout_seconds": 60,
-  "created_at": "2026-11-28T13:54:00+00:00",
-  "lease_expires_at": "2026-11-28T14:04:00+00:00",
+  "created_at": "2026-11-28T13:55:30+00:00",
+  "lease_expires_at": "2026-11-28T14:05:30+00:00",
   "payload": {
-    "message": "OSSIN result ingestion end-to-end verification: success"
+    "message": "OSSIN durable result ingestion verified"
   }
 }
