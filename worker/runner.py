@@ -8,9 +8,14 @@ from datetime import datetime, timezone
 from pathlib import Path
 from uuid import uuid4
 
-from contracts import make_result, validate_public_task
-from protocol import MAX_ENVELOPE_BYTES, MAX_RESULT_BYTES, validate_result_envelope
-from public_web import fetch_public_pages, search_public_sources
+try:
+    from .contracts import make_result, validate_public_task
+    from .protocol import MAX_ENVELOPE_BYTES, MAX_RESULT_BYTES, validate_result_envelope
+    from .public_web import fetch_public_pages, search_public_sources
+except ImportError:
+    from contracts import make_result, validate_public_task
+    from protocol import MAX_ENVELOPE_BYTES, MAX_RESULT_BYTES, validate_result_envelope
+    from public_web import fetch_public_pages, search_public_sources
 
 
 def execute(task: dict) -> tuple[dict, list[dict]]:
@@ -43,24 +48,20 @@ def main() -> int:
     worker_id = f"ossin-public-{os.environ.get('GITHUB_RUN_ID', uuid4().hex)}"
     try:
         output, provenance = execute(task)
-        result = make_result(
-            task=task, status="succeeded", worker_id=worker_id,
-            started_at=started_at, output=output, provenance=provenance,
-        )
+        result = make_result(task=task, status="succeeded", worker_id=worker_id,
+                             started_at=started_at, output=output, provenance=provenance)
         exit_code = 0
     except Exception as exc:
-        result = make_result(
-            task=task, status="failed", worker_id=worker_id,
-            started_at=started_at,
-            error_summary=f"{type(exc).__name__}: {exc}"[:1000],
-        )
+        result = make_result(task=task, status="failed", worker_id=worker_id,
+                             started_at=started_at,
+                             error_summary=f"{type(exc).__name__}: {exc}"[:1000])
         exit_code = 1
 
     validate_result_envelope(result)
     encoded = json.dumps(result, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
     if len(encoded) > MAX_RESULT_BYTES:
         raise SystemExit("Generated result exceeds protocol result limit")
-    Path(args.result_file).write_bytes(encoded + b"\n")
+    Path(args.result_file).write_bytes(encoded + b"\\n")
     return exit_code
 
 
