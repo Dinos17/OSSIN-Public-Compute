@@ -1,8 +1,8 @@
 import unittest
 from uuid import uuid4
 
-from contracts import validate_public_task
-from protocol import PROTOCOL_VERSION, ProtocolError
+from worker.contracts import validate_public_task
+from worker.protocol import PROTOCOL_VERSION, ProtocolError
 
 NOW = "2026-11-28T12:00:00+00:00"
 EXPIRY = "2026-11-28T12:05:00+00:00"
