@@ -7,12 +7,14 @@ on:
         description: "Validated public-safe protocol v2 task envelope (never private payloads)"
         required: true
         type: string
+  push:
+    branches: [main]
+    paths:
+      - "smoke/requests/*.json"
 
 permissions:
   contents: write
 
-# A single writer prevents two scheduler runs from reading the same snapshot
-# and racing to publish different queue states. Never cancel an active writer.
 concurrency:
   group: ossin-public-queue-writer
   cancel-in-progress: false
@@ -36,5 +38,10 @@ jobs:
       - name: Enqueue public-safe task
         env:
           TASK_JSON: ${{ inputs.task_json }}
+          EVENT_NAME: ${{ github.event_name }}
         run: |
+          set -euo pipefail
+          if [ "$EVENT_NAME" = "push" ]; then
+            TASK_JSON="$(cat smoke/requests/public-echo-smoke.json)"
+          fi
           python -m worker.github_queue enqueue --task-json "$TASK_JSON"
