@@ -59,6 +59,34 @@ class PrivateClaimTests(unittest.TestCase):
         persisted = store.return_value.save.call_args.args[0]
         self.assertEqual(persisted["items"][0]["status"], "leased")
 
+    def test_specific_work_id_claim_does_not_claim_another_task(self):
+        first, _ = enqueue(empty_state(), private_task(), now=NOW)
+        other = private_task()
+        full, _ = enqueue(first, other, now=NOW)
+        store = patch("worker.private_claim.GitQueueStore").start()
+        self.addCleanup(patch.stopall)
+        store.return_value.load.return_value = full
+        store.return_value.save.return_value = "commit-sha"
+        result = claim_private_task(".", registration(), work_id=other["work_id"], now=NOW)
+        self.assertTrue(result["claimed"])
+        self.assertEqual(result["task"]["work_id"], other["work_id"])
+        persisted = store.return_value.save.call_args.args[0]
+        self.assertEqual(len(persisted["items"]), 2)
+        statuses = {item["task"]["work_id"]: item["status"] for item in persisted["items"]}
+        self.assertEqual(statuses[other["work_id"]], "leased")
+        self.assertEqual(statuses[first["items"][0]["task"]["work_id"]], "queued")
+
+    def test_specific_claim_rejects_public_task(self):
+        public = dict(private_task())
+        public["data_classification"] = "public"
+        public["payload"] = {"message": "safe"}
+        state, _ = enqueue(empty_state(), public, now=NOW)
+        store = patch("worker.private_claim.GitQueueStore").start()
+        self.addCleanup(patch.stopall)
+        store.return_value.load.return_value = state
+        with self.assertRaisesRegex(ProtocolError, "private-classified"):
+            claim_private_task(".", registration(), work_id=public["work_id"], now=NOW)
+
     def test_no_private_task_returns_without_persisting(self):
         store = patch("worker.private_claim.GitQueueStore").start()
         self.addCleanup(patch.stopall)
