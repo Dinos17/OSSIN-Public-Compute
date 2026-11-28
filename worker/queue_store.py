@@ -181,6 +181,10 @@ def complete(
                 raise ProtocolError("duplicate work ID in queue")
             matched = True
             lease = item["lease"]
+            if item["status"] in TERMINAL_STATES:
+                if item["result"] == result:
+                    return state
+                raise ProtocolError("task is already terminal with a different result")
             if item["status"] != "leased" or lease is None:
                 raise ProtocolError("result received for a task without an active lease")
             if result["attempt_id"] != lease["attempt_id"] or result["worker_id"] != lease["worker_id"]:
