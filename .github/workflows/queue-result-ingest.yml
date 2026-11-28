@@ -1,0 +1,44 @@
+name: Public worker result ingestion
+
+on:
+  workflow_run:
+    workflows: ["OSSIN public compute worker"]
+    types: [completed]
+
+permissions:
+  actions: read
+  contents: write
+
+concurrency:
+  group: ossin-public-queue-writer
+  cancel-in-progress: false
+
+jobs:
+  ingest:
+    if: github.event.workflow_run.head_branch == 'main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Check out queue code
+        uses: actions/checkout@v4
+        with:
+          ref: main
+          persist-credentials: true
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Download result from completed worker run
+        uses: actions/download-artifact@v4
+        with:
+          name: ossin-public-result-${{ github.event.workflow_run.id }}
+          run-id: ${{ github.event.workflow_run.id }}
+          github-token: ${{ github.token }}
+          repository: ${{ github.repository }}
+          path: worker-result
+
+      - name: Validate result and persist terminal queue state
+        run: python -m worker.github_queue complete --result-file worker-result/task-result.json
+
