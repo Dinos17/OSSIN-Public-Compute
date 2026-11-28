@@ -14,6 +14,7 @@ from pathlib import Path
 from typing import Any
 from uuid import uuid4
 
+from worker.contracts import validate_public_task
 from worker.protocol import (
     MAX_LEASE_SECONDS,
     PROTOCOL_VERSION,
@@ -61,6 +62,8 @@ def validate_state(state: Any) -> dict[str, Any]:
             raise ProtocolError("queue item has missing or unsupported fields")
         task = validate_task_envelope(item["task"])
         _private_payload_guard(task)
+        if task["data_classification"] == "public":
+            validate_public_task(task)
         if task["work_id"] in seen_work or task["idempotency_key"] in seen_idempotency:
             raise ProtocolError("queue contains duplicate work IDs or idempotency keys")
         seen_work.add(task["work_id"])
@@ -88,6 +91,8 @@ def enqueue(state: dict[str, Any], task: dict[str, Any], *, now: datetime | None
     validate_state(state)
     validate_task_envelope(task)
     _private_payload_guard(task)
+    if task["data_classification"] == "public":
+        validate_public_task(task)
     for existing in state["items"]:
         old = existing["task"]
         if old["work_id"] == task["work_id"] or old["idempotency_key"] == task["idempotency_key"]:
