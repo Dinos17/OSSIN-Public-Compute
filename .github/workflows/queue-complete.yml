@@ -1,0 +1,56 @@
+name: Queue result completion
+run-name: Complete OSSIN task result
+
+on:
+  workflow_dispatch:
+    inputs:
+      result_json:
+        description: "Protocol v2 result envelope; private results must contain empty output/provenance and null error_summary"
+        required: true
+        type: string
+
+permissions:
+  contents: write
+
+concurrency:
+  group: ossin-public-queue-writer
+  cancel-in-progress: false
+
+jobs:
+  complete:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Check out scheduler code
+        uses: actions/checkout@v4
+        with:
+          ref: main
+          persist-credentials: true
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Validate and persist correlated result
+        env:
+          RESULT_JSON: ${{ inputs.result_json }}
+        run: |
+          set -euo pipefail
+          python - <<'PY'
+          import json
+          import os
+          from pathlib import Path
+
+          raw = os.environ["RESULT_JSON"]
+          if len(raw.encode("utf-8")) > 65536:
+              raise SystemExit("Result envelope exceeds 65536 bytes")
+          result = json.loads(raw)
+          if not isinstance(result, dict):
+              raise SystemExit("Result envelope must be a JSON object")
+          Path("worker-result.json").write_text(
+              json.dumps(result, ensure_ascii=False, separators=(",", ":")),
+              encoding="utf-8",
+          )
+          PY
+          python -m worker.github_queue complete --result-file worker-result.json
