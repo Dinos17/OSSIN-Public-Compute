@@ -2,18 +2,21 @@ name: Public queue dispatch
 
 on:
   workflow_dispatch:
+  workflow_run:
+    workflows: ["Public queue enqueue"]
+    types: [completed]
 
 permissions:
   contents: write
   actions: write
 
-# Share the exact writer lock with enqueue. Never cancel a state writer.
 concurrency:
   group: ossin-public-queue-writer
   cancel-in-progress: false
 
 jobs:
   dispatch:
+    if: github.event_name == 'workflow_dispatch' || (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.head_branch == 'main')
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
