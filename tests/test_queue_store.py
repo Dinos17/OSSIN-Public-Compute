@@ -31,12 +31,12 @@ def task(classification="public"):
     }
 
 
-def worker():
+def worker(kind="public_actions", worker_id="public-worker"):
     return {
         "registration": {
             "protocol_version": PROTOCOL_VERSION,
-            "worker_id": "public-worker",
-            "worker_kind": "public_actions",
+            "worker_id": worker_id,
+            "worker_kind": kind,
             "capabilities": ["basic_processing"],
             "capacity": {"cpu_cores": 2, "memory_mb": 2048},
             "registered_at": STAMP,
@@ -48,7 +48,7 @@ def worker():
     }
 
 
-def result(assignment):
+def result(assignment, private=False):
     return {
         "protocol_version": PROTOCOL_VERSION,
         "work_id": assignment["task"]["work_id"],
@@ -57,7 +57,7 @@ def result(assignment):
         "status": "succeeded",
         "started_at": STAMP,
         "completed_at": "2026-11-28T12:00:30+00:00",
-        "output": {"ok": True},
+        "output": {} if private else {"ok": True},
         "provenance": [],
         "error_summary": None,
     }
@@ -146,6 +146,17 @@ class QueueStoreTests(unittest.TestCase):
         changed["output"] = {"ok": False}
         with self.assertRaises(ProtocolError):
             complete(completed, changed, now=NOW)
+
+    def test_private_result_cannot_leak_output_or_provenance(self):
+        state, _ = enqueue(empty_state(), task("private"), now=NOW)
+        state, assignment = claim_next(state, [worker("private_actions", "private-worker")], now=NOW)
+        safe = result(assignment, private=True)
+        completed = complete(state, safe, now=NOW)
+        self.assertEqual(completed["items"][0]["status"], "succeeded")
+        unsafe = dict(safe)
+        unsafe["output"] = {"private_evidence": "must stay private"}
+        with self.assertRaises(ProtocolError):
+            complete(state, unsafe, now=NOW)
 
     def test_save_and_load_round_trip(self):
         state, _ = enqueue(empty_state(), task(), now=NOW)
