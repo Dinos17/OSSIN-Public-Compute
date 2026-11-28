@@ -1,0 +1,90 @@
+name: Private worker queue claim
+run-name: Private claim for ${{ inputs.worker_id }}
+
+on:
+  workflow_dispatch:
+    inputs:
+      worker_id:
+        description: "Registered private worker ID"
+        required: true
+        type: string
+      worker_kind:
+        description: "private_actions or thinkpad"
+        required: true
+        type: choice
+        options:
+          - private_actions
+          - thinkpad
+      capabilities:
+        description: "Comma-separated allowlisted capabilities"
+        required: true
+        type: string
+      cpu_cores:
+        description: "Available CPU cores"
+        required: true
+        type: number
+      memory_mb:
+        description: "Available memory in MiB"
+        required: true
+        type: number
+
+permissions:
+  contents: write
+
+concurrency:
+  group: ossin-public-queue-writer
+  cancel-in-progress: false
+
+jobs:
+  claim:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Check out scheduler code
+        uses: actions/checkout@v4
+        with:
+          ref: main
+          persist-credentials: true
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Validate registration and claim one eligible task
+        env:
+          OSSIN_WORKER_ID: ${{ inputs.worker_id }}
+          OSSIN_WORKER_KIND: ${{ inputs.worker_kind }}
+          OSSIN_CAPABILITIES: ${{ inputs.capabilities }}
+          OSSIN_CPU_CORES: ${{ inputs.cpu_cores }}
+          OSSIN_MEMORY_MB: ${{ inputs.memory_mb }}
+        run: |
+          python - <<'PY'
+          import json
+          import os
+          from datetime import datetime, timezone
+          from pathlib import Path
+
+          registration = {
+              "protocol_version": "2.0",
+              "worker_id": os.environ["OSSIN_WORKER_ID"],
+              "worker_kind": os.environ["OSSIN_WORKER_KIND"],
+              "capabilities": [item.strip() for item in os.environ["OSSIN_CAPABILITIES"].split(",") if item.strip()],
+              "capacity": {
+                  "cpu_cores": int(os.environ["OSSIN_CPU_CORES"]),
+                  "memory_mb": int(os.environ["OSSIN_MEMORY_MB"]),
+              },
+              "registered_at": datetime.now(timezone.utc).isoformat(),
+          }
+          Path("worker-registration.json").write_text(json.dumps(registration), encoding="utf-8")
+          PY
+          OSSIN_WORKER_REGISTRATION="$(cat worker-registration.json)" python -m worker.private_claim
+
+      - name: Upload private-safe opaque assignment
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ossin-private-assignment-${{ github.run_id }}
+          path: private-assignment.json
+          if-no-files-found: error
+          retention-days: 1
