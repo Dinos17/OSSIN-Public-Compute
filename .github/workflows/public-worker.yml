@@ -23,6 +23,8 @@ concurrency:
 jobs:
   execute:
     runs-on: ubuntu-latest
+    outputs:
+      result_artifact_id: ${{ steps.upload.outputs.artifact-id }}
     timeout-minutes: 5
     steps:
       - name: Check out public worker
@@ -63,6 +65,7 @@ jobs:
 
       - name: Upload protocol v2 result artifact
         if: always()
+        id: upload
         uses: actions/upload-artifact@v4
         with:
           name: ossin-public-result-${{ github.run_id }}
@@ -73,3 +76,34 @@ jobs:
       - name: Mark failed task execution
         if: steps.execute.outcome == 'failure'
         run: exit 1
+
+  persist-result:
+    needs: execute
+    if: always() && needs.execute.outputs.result_artifact_id != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    concurrency:
+      group: ossin-public-queue-writer
+      cancel-in-progress: false
+    permissions:
+      contents: write
+    steps:
+      - name: Check out queue code
+        uses: actions/checkout@v4
+        with:
+          ref: main
+          persist-credentials: true
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Download this run's result artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: ossin-public-result-${{ github.run_id }}
+          path: worker-result
+
+      - name: Validate result and persist terminal queue state
+        run: python -m worker.github_queue complete --result-file worker-result/task-result.json
