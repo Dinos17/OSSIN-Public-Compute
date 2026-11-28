@@ -1,4 +1,5 @@
 import json
+import os
 import subprocess
 import sys
 import tempfile
@@ -39,6 +40,7 @@ class PublicRunnerTests(unittest.TestCase):
                 [sys.executable, str(RUNNER), "--task-file", str(task_path),
                  "--result-file", str(result_path), "--expected-work-id", expected],
                 cwd=REPO_ROOT, capture_output=True, text=True, check=False,
+                env={**os.environ, "OSSIN_ASSIGNED_WORKER_ID": "public-worker"},
             )
             result = json.loads(result_path.read_text(encoding="utf-8")) if result_path.exists() else None
             return completed, result
@@ -51,6 +53,7 @@ class PublicRunnerTests(unittest.TestCase):
         self.assertEqual(result["work_id"], task["work_id"])
         self.assertEqual(result["attempt_id"], task["attempt_id"])
         self.assertEqual(result["status"], "succeeded")
+        self.assertEqual(result["worker_id"], "public-worker")
         self.assertEqual(result["output"]["message"], "public runner smoke test")
 
     def test_runner_rejects_private_task_before_execution(self):
