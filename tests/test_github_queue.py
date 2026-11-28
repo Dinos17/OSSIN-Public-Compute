@@ -7,7 +7,7 @@ from uuid import uuid4
 
 from worker.github_queue import GitQueueStore
 from worker.protocol import PROTOCOL_VERSION
-from worker.queue_store import empty_state, enqueue
+from worker.queue_store import empty_state, enqueue, save_state
 
 
 NOW = datetime(2026, 11, 28, 12, 0, tzinfo=timezone.utc)
@@ -50,9 +50,7 @@ class GitQueueStoreTests(unittest.TestCase):
         git("config", "user.name", "Test", cwd=self.repo)
         git("config", "user.email", "test@example.invalid", cwd=self.repo)
         (self.repo / "state").mkdir()
-        (self.repo / "state" / "queue.json").write_text(
-            __import__("json").dumps(empty_state()) + "\n", encoding="utf-8"
-        )
+        save_state(self.repo / "state" / "queue.json", empty_state())
         git("add", "state/queue.json", cwd=self.repo)
         git("commit", "-m", "initial queue snapshot", cwd=self.repo)
         git("branch", "-M", "ossin-queue-state", cwd=self.repo)
@@ -65,6 +63,7 @@ class GitQueueStoreTests(unittest.TestCase):
 
     def test_round_trip_persists_snapshot_to_state_branch(self):
         state, added = enqueue(empty_state(), make_task(), now=NOW)
+        self.assertTrue(added)
         commit = self.store.save(state)
         self.assertTrue(commit)
         loaded = self.store.load()
