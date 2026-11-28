@@ -1,0 +1,40 @@
+name: Public queue enqueue
+
+on:
+  workflow_dispatch:
+    inputs:
+      task_json:
+        description: "Validated public-safe protocol v2 task envelope (never private payloads)"
+        required: true
+        type: string
+
+permissions:
+  contents: write
+
+# A single writer prevents two scheduler runs from reading the same snapshot
+# and racing to publish different queue states. Never cancel an active writer.
+concurrency:
+  group: ossin-public-queue-writer
+  cancel-in-progress: false
+
+jobs:
+  enqueue:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Check out scheduler code
+        uses: actions/checkout@v4
+        with:
+          ref: main
+          persist-credentials: true
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Enqueue public-safe task
+        env:
+          TASK_JSON: ${{ inputs.task_json }}
+        run: |
+          python -m worker.github_queue enqueue --task-json "$TASK_JSON"
