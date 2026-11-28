@@ -15,15 +15,23 @@ from contracts import (
     make_result,
     validate_task,
 )
+from public_web import fetch_public_pages, search_public_sources
 
 
-def execute(task: dict) -> dict:
-    # First milestone intentionally exposes only a harmless protocol smoke test.
-    if task["task_type"] == "system.echo":
+def execute(task: dict) -> tuple[dict, list[dict]]:
+    task_type = task["task_type"]
+    payload = task["payload"]
+    if task_type == "system.echo":
         return {
             "task_type": "system.echo",
-            "message": task["payload"]["message"],
-        }
+            "message": payload["message"],
+        }, []
+    if task_type == "public_web.search":
+        result = search_public_sources(payload["query"], payload["limit"])
+        return result, result.pop("_provenance", [])
+    if task_type == "public_web.fetch":
+        result = fetch_public_pages(payload["urls"])
+        return result, result.pop("_provenance", [])
     raise ContractError("No handler is enabled for this task type")
 
 
@@ -44,10 +52,10 @@ def main() -> int:
         data = json.loads(raw)
         task = validate_task(data, args.expected_task_id)
         task_id = task["task_id"]
-        output = execute(task)
+        output, provenance = execute(task)
         result = make_result(
             task_id=task_id, status="succeeded", worker_id=worker_id,
-            started_at=started_at, output=output,
+            started_at=started_at, output=output, provenance=provenance,
         )
         exit_code = 0
     except Exception as exc:
