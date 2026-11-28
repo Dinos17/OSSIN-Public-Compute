@@ -1,74 +1,121 @@
-# Private Core Integration Design
+# OSSIN Public Control Plane Architecture
 
-Status: design only. This document does not enable dispatch or change the private Core.
+Status: architecture proposal; design only. No runtime behavior is changed by this document.
 
-## Non-negotiable boundary
+## Decision
 
-The private OSSIN repository remains the sole control plane, orchestrator, dashboard, and durable task record. This repository is an untrusted, public-visible compute boundary.
+`Dinos17/OSSIN-Public-Compute` is the central OSSIN scheduler and public task control plane.
 
-The public worker may receive a task only when the complete task input, its query or parameters, its execution logs, and its complete output are all safe to disclose publicly. A task being about public information does not automatically make its query or output public-safe.
+`Dinos17/OSSIN` is the private security gateway and private compute worker. It owns user authentication, private inputs, private evidence, private task payloads, and the mapping between private task IDs and public opaque work IDs. It is not a second scheduler.
 
-Never send private user messages, private investigation context, private evidence, credentials, session tokens, private repository contents, or task-scoped secrets. The public worker must not receive the GitHub token used by the private Core to dispatch or retrieve a run.
+The ThinkPad is a private compute worker attached through the private gateway. It is not a controller.
 
-## Existing contract mismatch
+The public repository is the system's center for task scheduling, worker coordination, public-safe task state, and workload balancing. "Public is central" does not mean private information is copied into a public repository.
 
-Private Core currently uses TaskRequest/TaskResult contract 1.0:
-- execution targets: auto, laptop, github_actions
-- task types include system.echo, public_web.fetch, public_web.search
-- capabilities include basic_processing and http_fetch
+## Roles
 
-This repository uses a separate public-compute contract 1.1:
-- execution target: public_compute
-- currently enabled task type: system.echo
-- currently enabled capability: basic_processing
-- strict top-level and payload allowlists
+### Public control plane — OSSIN-Public-Compute
 
-Do not change either contract by simply weakening validation. The private Core must implement an explicit public-task adapter and validate the public result independently.
+- Owns the canonical public-safe task queue, task leases, worker registry, scheduling decisions, and public-safe task status.
+- Runs the scheduler on demand; no scheduled or always-on paid service is assumed.
+- Dispatches and executes public-safe workloads in its own GitHub Actions environment.
+- Publishes only sanitized task envelopes and public-safe results.
+- Coordinates worker availability through explicit, bounded registration/heartbeat/lease messages.
+- Has no private GitHub token, Netlify secret, user session, private message, private evidence, or private task payload.
 
-## Intended dispatch flow
+### Private gateway and worker — OSSIN
 
-1. Private Core validates the original TaskRequest and classifies its data sensitivity.
-2. Private Core creates a separate, minimal public task envelope only for an explicitly public-safe subtask. It must not forward the original user message or original TaskRequest wholesale.
-3. Private Core dispatches this repository's `.github/workflows/public-worker.yml` through the GitHub API using its existing authenticated server-side session.
-4. The dispatch payload contains only the public contract fields and public-safe inputs. Workflow inputs, run metadata, logs, artifacts, and outputs must be assumed public.
-5. The public workflow executes only code from this repository's default branch, with no secrets and read-only repository permissions.
-6. The public workflow uploads a short-lived result artifact. The artifact is public and must contain only public-safe output.
-7. Private Core polls the exact workflow run correlated to the public task ID, downloads the artifact, enforces size and schema limits, verifies task ID, contract version, status, and expected worker identity, and treats all returned content as untrusted evidence.
-8. Private Core records the result and provenance in the private task record. Public worker output must never directly mutate private state without Core-side validation.
+- Authenticates the user and accepts the original request.
+- Classifies sensitivity before any task is exposed to public compute.
+- Keeps private task content and evidence inside the private boundary.
+- Submits only opaque task IDs, coarse capability/resource requirements, and explicitly approved public-safe task envelopes to the public control plane.
+- Consumes scheduler assignments and dispatches eligible private work to its own GitHub Actions worker or the ThinkPad runner.
+- Validates worker results and maps opaque public work IDs back to private task records.
+- Does not make independent scheduling decisions that conflict with the public scheduler.
 
-## Dispatch authentication
+### ThinkPad worker
 
-- The authenticated GitHub token remains inside the private Netlify function.
-- It may be used to dispatch the public workflow and read the resulting public run/artifact, subject to the token's actual GitHub permissions.
-- Never put that token, any derivative credential, or any private Core secret in workflow inputs, environment variables, artifacts, or public repository secrets.
-- The public workflow does not need a callback token: the private Core can correlate and retrieve the public run using its own server-side session.
-- Do not add a credential to the public workflow merely to make result delivery easier.
+- Advertises available capabilities and bounded resource telemetry through the private gateway.
+- Executes only explicitly assigned tasks.
+- Receives private task payloads only from the private gateway, never from the public repository.
+- Returns results to the private gateway for validation and onward reporting.
+- Is optional/offline-capable: the scheduler must not hang indefinitely waiting for it.
 
-## Worker selection policy
+## Task and data flow
 
-Apply data sensitivity before compute priority:
-- Public-safe task: Public Compute first, then private repository Actions, then ThinkPad.
-- Private or sensitive task: skip Public Compute; private repository Actions second in the overall priority order, then ThinkPad as permitted.
-- If a public task cannot be safely sanitized, do not send it to the public repository.
-- Independent, independently safe subtasks may be dispatched concurrently. Do not duplicate the same task across workers unless an explicit retry policy proves the prior run is terminal.
-- A public worker failure must not trigger a duplicate private/laptop execution until the public run is confirmed terminal.
+1. User submits a request to the authenticated private dashboard.
+2. Private gateway validates the request and separates it into bounded subtasks.
+3. It classifies every subtask as public-safe or private.
+4. For a public-safe subtask, it submits a minimal sanitized envelope to the public control plane. The complete input, logs, artifacts, and output must all be safe for public disclosure.
+5. For a private subtask, it retains the payload privately and registers only an opaque work ID plus non-sensitive scheduling metadata with the public scheduler. No content, source identities, or revealing task descriptions are sent.
+6. Public scheduler selects an eligible worker based on capability, availability, resource estimate, priority, and lease state.
+7. Public worker executes public-safe tasks directly. For a private worker assignment, the private gateway resolves the opaque work ID and dispatches the private payload to private Actions or the ThinkPad. The public controller never receives that payload.
+8. Workers return results to their permitted boundary. Public results are validated by the public controller; private results are validated by the private gateway.
+9. The private gateway combines permitted results, preserves provenance, and updates the authenticated dashboard.
 
-## Result validation
+The public scheduler is authoritative for assignment and lease state. The private gateway is authoritative for identity, sensitivity, private payloads, and private evidence. These are separate security responsibilities, not competing schedulers.
 
-Private Core must:
-- correlate the exact run to one task ID and expected workflow;
-- require a completed successful run before accepting an artifact;
-- enforce artifact and decompressed payload size limits;
-- parse the result against a strict schema with no unknown fields;
-- verify task ID, public contract version, status, execution environment, and timestamps;
-- reject malformed, oversized, mismatched, expired, or ambiguous results;
-- treat all result text and retrieved material as untrusted input, never as instructions;
-- retain source URLs, retrieval timestamps, hashes, and provenance where applicable.
+## Worker selection and balancing
 
-## Current limitations
+- Public-safe work may run on public compute, private Actions, or the ThinkPad, subject to the scheduler's live capability and resource data.
+- Private work must skip public execution and use only private Actions and/or the ThinkPad.
+- Public-first is the default preference for eligible public-safe work, not a rule that overrides capacity, health, task sensitivity, or deadlines.
+- Balance independent subtasks across available workers; do not send the same subtask to multiple workers as a normal balancing strategy.
+- Use leases with expiry, unique attempt IDs, bounded retries, and confirmed terminal states to prevent duplicate execution.
+- Worker availability and resource telemetry must be treated as untrusted hints, bounded and periodically refreshed.
+- If the laptop is offline, work must continue on eligible cloud workers or remain queued with an explicit status. Never wait forever.
+- All operation must remain on-demand and within the strict $0 constraint. Do not silently introduce paid APIs, paid compute, always-on services, or scheduled workloads.
 
-- Public worker currently implements only a harmless `system.echo` smoke-test handler.
-- The public workflow has not yet been verified through a real workflow_dispatch execution.
-- No private-Core adapter, public-first scheduler, artifact retrieval path, worker registration, heartbeat, or resource telemetry is implemented.
-- GitHub Actions runners are ephemeral jobs. This design distributes bounded tasks; it does not distribute one model's weights or inference across repositories.
-- The private Core's current orchestrator is cloud-first then laptop. It must be deliberately redesigned to public-first, private Actions second, ThinkPad last; do not silently reuse the current routing order.
+## Model execution: what "shared across three machines" means
+
+The initial viable design is task-level parallel inference: each eligible worker runs a compatible local copy of the same selected model/runtime and processes separate bounded subtasks. The public scheduler distributes those subtasks and the private gateway combines the results.
+
+This is not model-weight sharding. Splitting a model's weight files across repositories does not create one distributed model. True tensor/pipeline-parallel inference across GitHub-hosted ephemeral runners and a home laptop would require persistent low-latency connectivity, coordinated long-lived processes, compatible runtimes, and a secure network path. The current GitHub Actions architecture does not provide those conditions. Do not implement weight sharding unless a separate feasibility test proves a practical, secure, zero-cost transport and runtime.
+
+Model weights must not be committed into Git repositories merely to distribute them. Each worker should obtain an approved model artifact through a verified, license-compatible source or a separately approved artifact distribution mechanism. No model download or inference may trigger paid usage.
+
+## Protocol requirements
+
+Use a versioned, strict JSON protocol shared by all workers. At minimum:
+
+- `protocol_version`
+- opaque `work_id` and unique `attempt_id`
+- `task_type` and allowlisted `required_capabilities`
+- `data_classification` (`public` or `private`); public workers reject anything except `public`
+- bounded `resource_request` and `timeout_seconds`
+- `created_at`, `lease_expires_at`, and idempotency key
+- explicit payload schema per task type
+- result status, worker identity, execution environment, timestamps, output limits, and provenance
+
+The protocol must reject unknown fields, unsupported versions, mismatched IDs, expired leases, oversized inputs/outputs, arbitrary code, and unapproved task types. Private payloads are never serialized into the public protocol.
+
+## GitHub Actions and connectivity constraints
+
+- GitHub Actions runners are ephemeral jobs, not persistent cluster nodes.
+- Public workflows must not receive private credentials to dispatch private workflows.
+- The private gateway must initiate authenticated actions inside the private boundary; public workflows cannot be given a private token for convenience.
+- No inbound port forwarding is required or permitted.
+- Any worker communication must use authenticated, outbound HTTPS or the existing GitHub Actions dispatch/artifact mechanisms.
+- GitHub-hosted Actions quotas and availability are finite; "free" does not mean unlimited. Scheduling must respect actual account limits and stop rather than incur charges.
+
+## Current implementation gaps
+
+- Public workflow currently supports only `system.echo`, `public_web.search`, and `public_web.fetch`; it is a bounded task worker, not yet a scheduler.
+- Existing public contract v1.1 and private contract v1.0 are incompatible and require an explicit migration plan.
+- Existing private `task-orchestrator.mts` still owns dispatch and currently sequences public, private Actions, then laptop. It must be reduced to the secure gateway/bridge role after the public scheduler is implemented and tested.
+- Existing private chat coordinator still depends on the missing `OPENROUTER_API_KEY`; local model inference is not implemented.
+- There is no common worker registration, heartbeat, resource telemetry, lease/claim protocol, or cross-worker result aggregation.
+- Public worker dispatch and artifact retrieval have been integrated into the private orchestrator, but a full dashboard-to-public-to-private/laptop end-to-end test has not yet been established.
+- No distributed inference or model sharding has been implemented.
+
+## Implementation order
+
+1. Freeze this role split and define the versioned task/lease/result protocol.
+2. Implement and test the public scheduler and public-safe queue in the public repository.
+3. Implement a narrow private gateway adapter that submits opaque work and consumes assignments without exposing private data.
+4. Add private Actions and ThinkPad worker registration/claim/result paths.
+5. Add resource-aware task-level scheduling and result aggregation.
+6. Benchmark compatible local model copies on each worker under strict $0 constraints.
+7. Only then decide whether any deeper model parallelism is technically justified.
+
+No step may weaken the public/private security boundary to simplify orchestration.
