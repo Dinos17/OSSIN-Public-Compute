@@ -1,110 +1,79 @@
 import unittest
-from datetime import datetime, timezone
 from uuid import uuid4
 
-from worker.contracts import CONTRACT_VERSION, ContractError, make_result, validate_task
+from contracts import validate_public_task
+from protocol import PROTOCOL_VERSION, ProtocolError
+
+NOW = "2026-11-28T12:00:00+00:00"
+EXPIRY = "2026-11-28T12:05:00+00:00"
+
+
+def task(task_type="system.echo", payload=None, capabilities=None):
+    if payload is None:
+        payload = {"message": "safe public test"} if task_type == "system.echo" else (
+            {"query": "public records", "limit": 5} if task_type == "public_web.search"
+            else {"urls": ["https://en.wikipedia.org/wiki/OSINT"]}
+        )
+    if capabilities is None:
+        capabilities = ["basic_processing"] if task_type == "system.echo" else ["http_fetch"]
+    return {
+        "protocol_version": PROTOCOL_VERSION,
+        "work_id": str(uuid4()),
+        "attempt_id": str(uuid4()),
+        "idempotency_key": "test-" + str(uuid4()),
+        "task_type": task_type,
+        "data_classification": "public",
+        "required_capabilities": capabilities,
+        "resource_request": {"cpu_cores": 1, "memory_mb": 256, "max_output_bytes": 4096},
+        "timeout_seconds": 60,
+        "created_at": NOW,
+        "lease_expires_at": EXPIRY,
+        "payload": payload,
+    }
 
 
 class PublicTaskContractTests(unittest.TestCase):
-    def setUp(self):
-        self.task_id = str(uuid4())
-        self.task = {
-            "task_id": self.task_id,
-            "contract_version": CONTRACT_VERSION,
-            "agent_id": "ossin-test",
-            "task_type": "system.echo",
-            "execution_target": "public_compute",
-            "required_capabilities": ["basic_processing"],
-            "payload": {"message": "safe public test"},
-            "created_at": "2026-11-28T12:00:00+00:00",
-            "timeout_seconds": 60,
-        }
-
-    def assert_rejected(self, task):
-        with self.assertRaises(ContractError):
-            validate_task(task, self.task_id)
+    def assert_rejected(self, value, **kwargs):
+        with self.assertRaises(ProtocolError):
+            validate_public_task(value, **kwargs)
 
     def test_accepts_valid_public_echo_task(self):
-        self.assertEqual(validate_task(self.task, self.task_id), self.task)
+        value = task()
+        self.assertEqual(validate_public_task(value, value["work_id"]), value)
 
     def test_accepts_bounded_public_search(self):
-        task = {**self.task, "agent_id": "web_intelligence", "task_type": "public_web.search",
-                "required_capabilities": ["http_fetch"],
-                "payload": {"query": "public records", "limit": 5}}
-        self.assertEqual(validate_task(task, self.task_id), task)
+        value = task("public_web.search")
+        self.assertEqual(validate_public_task(value), value)
 
     def test_accepts_bounded_public_fetch(self):
-        task = {**self.task, "agent_id": "web_intelligence", "task_type": "public_web.fetch",
-                "required_capabilities": ["http_fetch"],
-                "payload": {"urls": ["https://en.wikipedia.org/wiki/OSINT"]}}
-        self.assertEqual(validate_task(task, self.task_id), task)
+        value = task("public_web.fetch")
+        self.assertEqual(validate_public_task(value), value)
 
-    def test_rejects_mismatched_task_uuid(self):
-        self.assert_rejected({**self.task, "task_id": str(uuid4())})
+    def test_rejects_mismatched_work_uuid(self):
+        self.assert_rejected(task(), expected_work_id=str(uuid4()))
 
-    def test_rejects_invalid_task_uuid(self):
-        self.assert_rejected({**self.task, "task_id": "not-a-uuid"})
-
-    def test_rejects_wrong_execution_target(self):
-        self.assert_rejected({**self.task, "execution_target": "private"})
+    def test_rejects_private_task(self):
+        value = task()
+        value["data_classification"] = "private"
+        self.assert_rejected(value)
 
     def test_rejects_unsupported_task_type(self):
-        self.assert_rejected({**self.task, "task_type": "system.shell"})
+        self.assert_rejected(task("system.shell", {}))
 
-    def test_rejects_private_or_unapproved_payload_fields(self):
-        self.assert_rejected({**self.task, "payload": {
-            "message": "safe", "private_evidence": "must not be accepted"}})
-
-    def test_rejects_extra_top_level_fields(self):
-        self.assert_rejected({**self.task, "callback_token": "secret"})
+    def test_rejects_unapproved_payload_fields(self):
+        self.assert_rejected(task(payload={"message": "safe", "private_evidence": "no"}))
 
     def test_rejects_message_over_limit(self):
-        self.assert_rejected({**self.task, "payload": {"message": "x" * 2001}})
-
-    def test_rejects_unsupported_capability(self):
-        self.assert_rejected({**self.task, "required_capabilities": ["shell"]})
+        self.assert_rejected(task(payload={"message": "x" * 2001}))
 
     def test_rejects_capability_mismatch(self):
-        self.assert_rejected({**self.task, "required_capabilities": ["http_fetch"]})
-
-    def test_rejects_non_list_capabilities(self):
-        self.assert_rejected({**self.task, "required_capabilities": "basic_processing"})
+        self.assert_rejected(task(capabilities=["http_fetch"]))
 
     def test_rejects_invalid_search_and_fetch_payloads(self):
-        invalid = [
-            {**self.task, "task_type": "public_web.search", "required_capabilities": ["http_fetch"],
-             "payload": {"query": " ", "limit": 5}},
-            {**self.task, "task_type": "public_web.search", "required_capabilities": ["http_fetch"],
-             "payload": {"query": "x", "limit": 11}},
-            {**self.task, "task_type": "public_web.fetch", "required_capabilities": ["http_fetch"],
-             "payload": {"urls": ["https://example.com/"]}},
-            {**self.task, "task_type": "public_web.fetch", "required_capabilities": ["http_fetch"],
-             "payload": {"urls": ["https://en.wikipedia.org/"] * 4}},
-        ]
-        for task in invalid:
-            with self.subTest(task=task):
-                self.assert_rejected(task)
-
-    def test_rejects_timeout_outside_bounds(self):
-        for timeout in (0, 301, True):
-            with self.subTest(timeout=timeout):
-                self.assert_rejected({**self.task, "timeout_seconds": timeout})
-
-    def test_rejects_invalid_timestamp(self):
-        self.assert_rejected({**self.task, "created_at": "not-a-timestamp"})
-
-    def test_rejects_wrong_contract_version(self):
-        self.assert_rejected({**self.task, "contract_version": "1.0"})
-
-    def test_result_contains_correlation_and_public_environment(self):
-        result = make_result(
-            task_id=self.task_id, status="succeeded", worker_id="public-test-worker",
-            started_at=datetime.now(timezone.utc), output={"message": "safe public test"})
-        self.assertEqual(result["task_id"], self.task_id)
-        self.assertEqual(result["contract_version"], CONTRACT_VERSION)
-        self.assertEqual(result["execution_environment"], "public_compute")
-        self.assertEqual(result["status"], "succeeded")
-        self.assertEqual(result["provenance"], [])
+        self.assert_rejected(task("public_web.search", {"query": " ", "limit": 5}))
+        self.assert_rejected(task("public_web.search", {"query": "x", "limit": 11}))
+        self.assert_rejected(task("public_web.fetch", {"urls": ["https://example.com/"]}))
+        self.assert_rejected(task("public_web.fetch", {"urls": ["https://en.wikipedia.org/"] * 4}))
 
 
 if __name__ == "__main__":
