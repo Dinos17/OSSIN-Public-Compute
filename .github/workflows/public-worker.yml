@@ -57,6 +57,7 @@ jobs:
         continue-on-error: true
         env:
           OSSIN_EXPECTED_WORK_ID: ${{ inputs.work_id }}
+          OSSIN_ASSIGNED_WORKER_ID: ossin-public-actions
         run: |
           python worker/runner.py --task-file task-input.json --result-file task-result.json --expected-work-id "$OSSIN_EXPECTED_WORK_ID"
 
