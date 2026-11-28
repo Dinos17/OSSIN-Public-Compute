@@ -83,6 +83,10 @@ def validate_state(state: Any) -> dict[str, Any]:
             result = validate_result_envelope(item["result"])
             if result["work_id"] != task["work_id"]:
                 raise ProtocolError("result work_id does not match queued task")
+            if task["data_classification"] == "private" and (
+                result["output"] != {} or result["provenance"] != [] or result["error_summary"] is not None
+            ):
+                raise ProtocolError("private queue results must not contain output, provenance, or error details")
         _now(datetime.fromisoformat(item["updated_at"].replace("Z", "+00:00")))
     return state
 
@@ -192,6 +196,10 @@ def complete(
             expires = datetime.fromisoformat(lease["expires_at"].replace("Z", "+00:00"))
             if current > expires:
                 raise ProtocolError("result arrived after its lease expired")
+            if item["task"]["data_classification"] == "private" and (
+                result["output"] != {} or result["provenance"] != [] or result["error_summary"] is not None
+            ):
+                raise ProtocolError("private queue results must contain no output, provenance, or error details")
             item["status"] = result["status"]
             item["lease"] = None
             item["result"] = result
